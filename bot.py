@@ -10,11 +10,19 @@ logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
 )
 
-TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
-REPLICATE_API_TOKEN = os.environ.get("REPLICATE_API_TOKEN")
+# يمكنك ضبط المتغيرات في Render -> Environment، أو وضع القيم هنا مباشرة للتجربة
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN") or "PUT_TELEGRAM_BOT_TOKEN_HERE"
+REPLICATE_API_TOKEN = os.environ.get("REPLICATE_API_TOKEN") or "PUT_REPLICATE_API_TOKEN_HERE"
 
-if not TELEGRAM_BOT_TOKEN or not REPLICATE_API_TOKEN:
-    raise ValueError("Missing TELEGRAM_BOT_TOKEN or REPLICATE_API_TOKEN environment variables.")
+if (
+    not TELEGRAM_BOT_TOKEN
+    or not REPLICATE_API_TOKEN
+    or TELEGRAM_BOT_TOKEN == "PUT_TELEGRAM_BOT_TOKEN_HERE"
+    or REPLICATE_API_TOKEN == "PUT_REPLICATE_API_TOKEN_HERE"
+):
+    raise ValueError(
+        "يرجى تعيين TELEGRAM_BOT_TOKEN و REPLICATE_API_TOKEN في متغيرات البيئة أو داخل الكود."
+    )
 
 os.environ["REPLICATE_API_TOKEN"] = REPLICATE_API_TOKEN
 bot = telebot.TeleBot(TELEGRAM_BOT_TOKEN)
@@ -267,4 +275,3 @@ if __name__ == "__main__":
         except Exception as err:
             logging.error(f"Polling error: {err}")
             time.sleep(5)
-
