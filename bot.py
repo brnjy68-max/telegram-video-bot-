@@ -1,6 +1,8 @@
 import os
 import time
 import logging
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import requests
 import telebot
 from telebot import types
@@ -10,22 +12,24 @@ logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
 )
 
-# يمكنك ضبط المتغيرات في Render -> Environment، أو وضع القيم هنا مباشرة للتجربة
-TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN") or "PUT_TELEGRAM_BOT_TOKEN_HERE"
-REPLICATE_API_TOKEN = os.environ.get("REPLICATE_API_TOKEN") or "PUT_REPLICATE_API_TOKEN_HERE"
+# ضع التوكنات هنا مباشرة أو اضبطها في Render -> Environment
+TELEGRAM_BOT_TOKEN = (
+    os.environ.get("TELEGRAM_BOT_TOKEN") or ""
+).strip()
+REPLICATE_API_TOKEN = (
+    os.environ.get("REPLICATE_API_TOKEN") or ""
+).strip()
 
-if (
-    not TELEGRAM_BOT_TOKEN
-    or not REPLICATE_API_TOKEN
-    or TELEGRAM_BOT_TOKEN == "PUT_TELEGRAM_BOT_TOKEN_HERE"
-    or REPLICATE_API_TOKEN == "PUT_REPLICATE_API_TOKEN_HERE"
-):
-    raise ValueError(
-        "يرجى تعيين TELEGRAM_BOT_TOKEN و REPLICATE_API_TOKEN في متغيرات البيئة أو داخل الكود."
+if not TELEGRAM_BOT_TOKEN or not REPLICATE_API_TOKEN:
+    logging.error(
+        "تنبيه: TELEGRAM_BOT_TOKEN أو REPLICATE_API_TOKEN غير مضبوط. "
+        "أضفهما في Render -> Environment أو داخل الكود في الأعلى."
     )
 
-os.environ["REPLICATE_API_TOKEN"] = REPLICATE_API_TOKEN
-bot = telebot.TeleBot(TELEGRAM_BOT_TOKEN)
+if REPLICATE_API_TOKEN:
+    os.environ["REPLICATE_API_TOKEN"] = REPLICATE_API_TOKEN
+
+bot = telebot.TeleBot(TELEGRAM_BOT_TOKEN or "INVALID_TOKEN")
 
 user_configs = {}
 
@@ -58,6 +62,23 @@ LIGHTING_PRESETS = {
     "neon_cyber": "Cinematic moody night lighting, subtle teal and warm amber rim lights, film grain, high dynamic range, preserve exact face and subject identity",
     "natural_soft": "Soft diffused natural window light, balanced exposure, crisp realistic shadows, clean editorial photography look, preserve exact facial identity",
 }
+
+
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"OK")
+
+    def log_message(self, format, *args):
+        return
+
+
+def start_health_server():
+    port = int(os.environ.get("PORT", "10000"))
+    server = HTTPServer(("0.0.0.0", port), HealthHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    logging.info(f"Health server listening on port {port}")
 
 
 def get_user_config(chat_id):
@@ -232,12 +253,12 @@ def handle_image(message):
             result_url = run_cinematic_relight(tg_file_url, lighting_prompt)
 
         elif selected_mode == "4k_pro":
-            bot.edit_message_text(f"🔍 جاري رفع الدقة إلى 4K...", chat_id, status_msg.message_id)
+            bot.edit_message_text("🔍 جاري رفع الدقة إلى 4K...", chat_id, status_msg.message_id)
             result_url = run_clarity_pro_upscale(tg_file_url, scale)
 
         elif selected_mode == "portrait_crystal":
             bot.edit_message_text(
-                f"👤 جاري تحسين البورتريه...", chat_id, status_msg.message_id
+                "👤 جاري تحسين البورتريه...", chat_id, status_msg.message_id
             )
             result_url = run_crystal_upscale(tg_file_url, scale)
 
@@ -265,11 +286,16 @@ def handle_image(message):
 
     except Exception as e:
         logging.error(f"Processing error: {e}")
-        bot.edit_message_text(f"❌ حدث خطأ.", chat_id, status_msg.message_id)
+        bot.edit_message_text("❌ حدث خطأ.", chat_id, status_msg.message_id)
 
 
 if __name__ == "__main__":
+    start_health_server()
     while True:
+        if not TELEGRAM_BOT_TOKEN or not REPLICATE_API_TOKEN:
+            logging.error("بانتظار ضبط TELEGRAM_BOT_TOKEN و REPLICATE_API_TOKEN...")
+            time.sleep(15)
+            continue
         try:
             bot.infinity_polling(timeout=60, long_polling_timeout=60)
         except Exception as err:
