@@ -1,97 +1,143 @@
 import os
 import time
-import replicate
 import requests
+import replicate
 import telebot
+from telebot import types
 
-BOT_TOKEN = "9246074639:AAFRmUu76izejT8Umyxhx4aBMGDiJvXo7Kk"
-os.environ["REPLICATE_API_TOKEN"] = "R8_I078Z9vxrg0tBXWYzBhKdGiWGbzaA0Q0uohZg"
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "9246074639:AAFRmUu76izejT8Umyxhx4aBMGDiJvXo7Kk")
+REPLICATE_API_TOKEN = os.getenv("REPLICATE_API_TOKEN", "R8_I078Z9vxrg0tBXWYzBhKdGiWGbzaA0Q0uohZg")
+VIDEO_MODEL = os.getenv("VIDEO_MODEL", "صاحب_الحساب/اسم_النموذج:رقم_الإصدار")
 
-VIDEO_MODEL = "صاحب_الحساب/اسم_النموذج:رقم_الإصدار"
+os.environ["REPLICATE_API_TOKEN"] = REPLICATE_API_TOKEN
 
-bot = telebot.TeleBot(BOT_TOKEN)
-user_cfg = {}
-DEFAULT_CFG = {"style": "smooth motion", "duration": 5}
+bot = telebot.TeleBot(TELEGRAM_TOKEN, parse_mode="HTML")
+user_settings = {}
+
+
+def get_user_config(user_id):
+    if user_id not in user_settings:
+        user_settings[user_id] = {
+            "type": "cinematic",
+            "duration": 5,
+        }
+    return user_settings[user_id]
 
 
 @bot.message_handler(commands=["start"])
-def start(msg):
-  bot.reply_to(
-      msg,
-      "أهلاً! أرسل صورة الآن.\nلتغيير النوع: /type الوصف\nلتغيير المدة: /duration"
-      " الرقم",
-  )
+def handle_start(message):
+    cfg = get_user_config(message.from_user.id)
+    text = (
+        "أهلاً بك في بوت تحويل الصور إلى فيديو بالذكاء الاصطناعي!\n\n"
+        f"• النمط الحالي: <b>{cfg['type']}</b>\n"
+        f"• المدة الحالية: <b>{cfg['duration']} ثوانٍ</b>\n\n"
+        "الأوامر المتاحة:\n"
+        "/type — تغيير نمط الفيديو\n"
+        "/duration — تغيير مدة الفيديو\n\n"
+        "أرسل صورة الآن لتحويلها إلى فيديو."
+    )
+    bot.reply_to(message, text)
 
 
 @bot.message_handler(commands=["type"])
-def set_type(msg):
-  txt = msg.text.replace("/type", "", 1).strip()
-  if not txt:
-    bot.reply_to(msg, "اكتب الوصف بعد الأمر، مثال: /type حركة بطيئة")
-    return
-  user_cfg.setdefault(msg.chat.id, dict(DEFAULT_CFG))["style"] = txt
-  print("TYPE:", txt)
-  bot.reply_to(msg, f"تم تحديد النوع: {txt}")
+def handle_type(message):
+    markup = types.ReplyKeyboardMarkup(one_time_keyboard=True, resize_keyboard=True)
+    markup.add("cinematic", "anime", "realistic", "3d")
+    msg = bot.reply_to(message, "اختر نمط الفيديو المطلوب:", reply_markup=markup)
+    bot.register_next_step_handler(msg, save_type)
+
+
+def save_type(message):
+    cfg = get_user_config(message.from_user.id)
+    chosen = (message.text or "").strip().lower()
+    if chosen in ["cinematic", "anime", "realistic", "3d"]:
+        cfg["type"] = chosen
+        bot.reply_to(
+            message,
+            f"تم تحديث نمط الفيديو إلى: <b>{chosen}</b>",
+            reply_markup=types.ReplyKeyboardRemove(),
+        )
+    else:
+        bot.reply_to(
+            message,
+            "خيار غير صالح. أعد إرسال /type للمحاولة مرة أخرى.",
+            reply_markup=types.ReplyKeyboardRemove(),
+        )
 
 
 @bot.message_handler(commands=["duration"])
-def set_dur(msg):
-  try:
-    d = int(msg.text.replace("/duration", "", 1).strip())
-    user_cfg.setdefault(msg.chat.id, dict(DEFAULT_CFG))["duration"] = d
-    print("DURATION:", d)
-    bot.reply_to(msg, f"تم تحديد المدة: {d} ثواني")
-  except Exception:
-    bot.reply_to(msg, "اكتب رقماً صحيحاً، مثال: /duration 5")
+def handle_duration(message):
+    markup = types.ReplyKeyboardMarkup(one_time_keyboard=True, resize_keyboard=True)
+    markup.add("3", "5", "8", "10")
+    msg = bot.reply_to(message, "اختر مدة الفيديو بالثواني:", reply_markup=markup)
+    bot.register_next_step_handler(msg, save_duration)
+
+
+def save_duration(message):
+    cfg = get_user_config(message.from_user.id)
+    raw = (message.text or "").strip()
+    if raw.isdigit() and int(raw) in [3, 5, 8, 10]:
+        cfg["duration"] = int(raw)
+        bot.reply_to(
+            message,
+            f"تم تحديث مدة الفيديو إلى: <b>{cfg['duration']} ثوانٍ</b>",
+            reply_markup=types.ReplyKeyboardRemove(),
+        )
+    else:
+        bot.reply_to(
+            message,
+            "مدة غير صالحة. أعد إرسال /duration للمحاولة مرة أخرى.",
+            reply_markup=types.ReplyKeyboardRemove(),
+        )
 
 
 @bot.message_handler(content_types=["photo"])
-def on_photo(msg):
-  cfg = user_cfg.get(msg.chat.id, DEFAULT_CFG)
-  bot.reply_to(msg, "جاري إنشاء الفيديو...")
-  img_file = "in.jpg"
-  vid_file = "out.mp4"
-  try:
-    info = bot.get_file(msg.photo[-1].file_id)
-    url = f"https://api.telegram.org/file/bot{BOT_TOKEN}/{info.file_path}"
-    with open(img_file, "wb") as f:
-      f.write(requests.get(url, timeout=30).content)
-
-    with open(img_file, "rb") as img_stream:
-      out = replicate.run(
-          VIDEO_MODEL,
-          input={
-              "image": img_stream,
-              "prompt": cfg["style"],
-              "duration": cfg["duration"],
-          },
-      )
-
-    res = out[0] if isinstance(out, list) else out
-    data = (
-        res.read()
-        if hasattr(res, "read")
-        else requests.get(str(res), timeout=120).content
+def handle_photo(message):
+    cfg = get_user_config(message.from_user.id)
+    status_msg = bot.reply_to(
+        message,
+        f"جاري تجهيز الصورة وتحويلها إلى فيديو ({cfg['type']} / {cfg['duration']}s)...",
     )
-    with open(vid_file, "wb") as f:
-      f.write(data)
 
-    with open(vid_file, "rb") as vid_stream:
-      bot.send_video(msg.chat.id, vid_stream)
-  except Exception as e:
-    bot.reply_to(msg, f"خطأ:\n{e}")
-  finally:
-    for f in (img_file, vid_file):
-      if os.path.exists(f):
-        os.remove(f)
+    try:
+        file_info = bot.get_file(message.photo[-1].file_id)
+        file_url = f"https://api.telegram.org/file/bot{TELEGRAM_TOKEN}/{file_info.file_path}"
+
+        output = replicate.run(
+            VIDEO_MODEL,
+            input={
+                "image": file_url,
+                "prompt": f"{cfg['type']} motion video from this image",
+                "duration": cfg["duration"],
+            },
+        )
+
+        video_url = str(output[0]) if isinstance(output, (list, tuple)) else str(output)
+        video_bytes = requests.get(video_url, timeout=120).content
+
+        bot.delete_message(message.chat.id, status_msg.message_id)
+        bot.send_video(
+            message.chat.id,
+            video_bytes,
+            caption=f"النمط: {cfg['type']} | المدة: {cfg['duration']}s",
+        )
+    except Exception as e:
+        bot.edit_message_text(
+            f"حدث خطأ أثناء إنشاء الفيديو:\n<code>{e}</code>",
+            message.chat.id,
+            status_msg.message_id,
+        )
 
 
-print("البوت شغال الآن...")
-while True:
-  try:
-    bot.infinity_polling(
-        skip_pending=True, timeout=30, long_polling_timeout=25, non_stop=True
-    )
-  except Exception as e:
-    print(f"انقطع الاتصال، إعادة المحاولة... ({e})")
-    time.sleep(3)
+def run_bot():
+    print("البوت شغال الآن...")
+    while True:
+        try:
+            bot.infinity_polling(timeout=10, long_polling_timeout=5, skip_pending=True)
+        except Exception as e:
+            print(f"انقطع الاتصال، إعادة المحاولة: {e}")
+            time.sleep(5)
+
+
+if __name__ == "__main__":
+    run_bot()
