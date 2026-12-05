@@ -6,7 +6,7 @@ import telebot
 from telebot import types
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "9246074639:AAFRmUu76izejT8Umyxhx4aBMGDiJvXo7Kk")
-REPLICATE_API_TOKEN = os.getenv("REPLICATE_API_TOKEN", "R8_SB21jRJJu6Swbj1CjPR3N29ZPmo8PQq0uSrns")
+REPLICATE_API_TOKEN = os.getenv("REPLICATE_API_TOKEN", "R8_d1vPgebJVfT8DLQ7VpOrRhqEc8NtgXa1LN9FG")
 
 CUSTOM_MODEL = "برنجي/Brnji:0.0.1"
 
