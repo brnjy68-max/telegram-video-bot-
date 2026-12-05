@@ -12,7 +12,7 @@ logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
 )
 
-# ضع التوكنات هنا مباشرة أو اضبطها في Render -> Environment
+# اضبط المتغيرات في Render -> Environment، أو ضع القيم هنا مباشرة
 TELEGRAM_BOT_TOKEN = (
     os.environ.get("TELEGRAM_BOT_TOKEN") or ""
 ).strip()
@@ -20,16 +20,10 @@ REPLICATE_API_TOKEN = (
     os.environ.get("REPLICATE_API_TOKEN") or ""
 ).strip()
 
-if not TELEGRAM_BOT_TOKEN or not REPLICATE_API_TOKEN:
-    logging.error(
-        "تنبيه: TELEGRAM_BOT_TOKEN أو REPLICATE_API_TOKEN غير مضبوط. "
-        "أضفهما في Render -> Environment أو داخل الكود في الأعلى."
-    )
-
 if REPLICATE_API_TOKEN:
     os.environ["REPLICATE_API_TOKEN"] = REPLICATE_API_TOKEN
 
-bot = telebot.TeleBot(TELEGRAM_BOT_TOKEN or "INVALID_TOKEN")
+bot = telebot.TeleBot(TELEGRAM_BOT_TOKEN) if ":" in TELEGRAM_BOT_TOKEN else None
 
 user_configs = {}
 
@@ -127,44 +121,6 @@ def build_main_keyboard(chat_id):
     return markup
 
 
-@bot.message_handler(commands=["start", "help", "settings"])
-def send_welcome(message):
-    chat_id = message.chat.id
-    cfg = get_user_config(chat_id)
-    text = (
-        "أساسيات تحسين الصور جاهزة. يمكنك إرسال صورة لتحويلها إلى دقة 4K مع الإضاءة السينمائية.\n\n"
-        f"• الوضع الحالي: {MODELS[cfg['model']]['name']}\n"
-        f"• التكبير: {cfg['scale']}x\n"
-        f"• الإضاءة: {cfg['lighting'].replace('_', ' ').title()}"
-    )
-    bot.send_message(chat_id, text, reply_markup=build_main_keyboard(chat_id))
-
-
-@bot.callback_query_handler(func=lambda call: True)
-def handle_callbacks(call):
-    chat_id = call.message.chat.id
-    cfg = get_user_config(chat_id)
-    action, value = call.data.split(":", 1)
-
-    if action == "model":
-        cfg["model"] = value
-    elif action == "scale":
-        cfg["scale"] = int(value)
-    elif action == "light":
-        cfg["lighting"] = value
-        cfg["custom_prompt"] = None
-
-    bot.answer_callback_query(call.id, "تم التحديث")
-    try:
-        bot.edit_message_reply_markup(
-            chat_id=chat_id,
-            message_id=call.message.message_id,
-            reply_markup=build_main_keyboard(chat_id),
-        )
-    except Exception:
-        pass
-
-
 def extract_output_url(output):
     if isinstance(output, str):
         return output
@@ -214,86 +170,125 @@ def run_crystal_upscale(image_url, scale_factor):
     return extract_output_url(output)
 
 
-@bot.message_handler(content_types=["photo", "document"])
-def handle_image(message):
-    chat_id = message.chat.id
-    cfg = get_user_config(chat_id)
-
-    if message.content_type == "photo":
-        file_id = message.photo[-1].file_id
-    elif message.content_type == "document" and message.document.mime_type.startswith("image/"):
-        file_id = message.document.file_id
-    else:
-        bot.reply_to(message, "يرجى إرسال صورة صالحة.")
-        return
-
-    status_msg = bot.reply_to(message, "⏳ جاري المعالجة...")
-
-    try:
-        file_info = bot.get_file(file_id)
-        tg_file_url = (
-            f"https://api.telegram.org/file/bot{TELEGRAM_BOT_TOKEN}/{file_info.file_path}"
+if bot is not None:
+    @bot.message_handler(commands=["start", "help", "settings"])
+    def send_welcome(message):
+        chat_id = message.chat.id
+        cfg = get_user_config(chat_id)
+        text = (
+            "أساسيات تحسين الصور جاهزة. يمكنك إرسال صورة لتحويلها إلى دقة 4K مع الإضاءة السينمائية.\n\n"
+            f"• الوضع الحالي: {MODELS[cfg['model']]['name']}\n"
+            f"• التكبير: {cfg['scale']}x\n"
+            f"• الإضاءة: {cfg['lighting'].replace('_', ' ').title()}"
         )
+        bot.send_message(chat_id, text, reply_markup=build_main_keyboard(chat_id))
 
-        if message.caption:
-            lighting_prompt = (
-                f"{message.caption}, cinematic lighting, realistic skin texture, "
-                "preserve exact facial identity and composition"
+    @bot.callback_query_handler(func=lambda call: True)
+    def handle_callbacks(call):
+        chat_id = call.message.chat.id
+        cfg = get_user_config(chat_id)
+        action, value = call.data.split(":", 1)
+
+        if action == "model":
+            cfg["model"] = value
+        elif action == "scale":
+            cfg["scale"] = int(value)
+        elif action == "light":
+            cfg["lighting"] = value
+            cfg["custom_prompt"] = None
+
+        bot.answer_callback_query(call.id, "تم التحديث")
+        try:
+            bot.edit_message_reply_markup(
+                chat_id=chat_id,
+                message_id=call.message.message_id,
+                reply_markup=build_main_keyboard(chat_id),
             )
-        elif cfg["custom_prompt"]:
-            lighting_prompt = cfg["custom_prompt"]
+        except Exception:
+            pass
+
+    @bot.message_handler(content_types=["photo", "document"])
+    def handle_image(message):
+        chat_id = message.chat.id
+        cfg = get_user_config(chat_id)
+
+        if message.content_type == "photo":
+            file_id = message.photo[-1].file_id
+        elif message.content_type == "document" and message.document.mime_type.startswith("image/"):
+            file_id = message.document.file_id
         else:
-            lighting_prompt = LIGHTING_PRESETS[cfg["lighting"]]
+            bot.reply_to(message, "يرجى إرسال صورة صالحة.")
+            return
 
-        selected_mode = cfg["model"]
-        scale = cfg["scale"]
+        status_msg = bot.reply_to(message, "⏳ جاري المعالجة...")
 
-        if selected_mode == "cinematic_relight":
-            bot.edit_message_text("🎬 جاري تطبيق الإضاءة...", chat_id, status_msg.message_id)
-            result_url = run_cinematic_relight(tg_file_url, lighting_prompt)
-
-        elif selected_mode == "4k_pro":
-            bot.edit_message_text("🔍 جاري رفع الدقة إلى 4K...", chat_id, status_msg.message_id)
-            result_url = run_clarity_pro_upscale(tg_file_url, scale)
-
-        elif selected_mode == "portrait_crystal":
-            bot.edit_message_text(
-                "👤 جاري تحسين البورتريه...", chat_id, status_msg.message_id
+        try:
+            file_info = bot.get_file(file_id)
+            tg_file_url = (
+                f"https://api.telegram.org/file/bot{TELEGRAM_BOT_TOKEN}/{file_info.file_path}"
             )
-            result_url = run_crystal_upscale(tg_file_url, scale)
 
-        else:
-            bot.edit_message_text(
-                "🎬 المرحلة 1: ضبط الإضاءة السينمائية...", chat_id, status_msg.message_id
+            if message.caption:
+                lighting_prompt = (
+                    f"{message.caption}, cinematic lighting, realistic skin texture, "
+                    "preserve exact facial identity and composition"
+                )
+            elif cfg["custom_prompt"]:
+                lighting_prompt = cfg["custom_prompt"]
+            else:
+                lighting_prompt = LIGHTING_PRESETS[cfg["lighting"]]
+
+            selected_mode = cfg["model"]
+            scale = cfg["scale"]
+
+            if selected_mode == "cinematic_relight":
+                bot.edit_message_text("🎬 جاري تطبيق الإضاءة...", chat_id, status_msg.message_id)
+                result_url = run_cinematic_relight(tg_file_url, lighting_prompt)
+
+            elif selected_mode == "4k_pro":
+                bot.edit_message_text("🔍 جاري رفع الدقة إلى 4K...", chat_id, status_msg.message_id)
+                result_url = run_clarity_pro_upscale(tg_file_url, scale)
+
+            elif selected_mode == "portrait_crystal":
+                bot.edit_message_text(
+                    "👤 جاري تحسين البورتريه...", chat_id, status_msg.message_id
+                )
+                result_url = run_crystal_upscale(tg_file_url, scale)
+
+            else:
+                bot.edit_message_text(
+                    "🎬 المرحلة 1: ضبط الإضاءة السينمائية...", chat_id, status_msg.message_id
+                )
+                relit_url = run_cinematic_relight(tg_file_url, lighting_prompt)
+
+                bot.edit_message_text(
+                    f"🔍 المرحلة 2: رفع الدقة إلى 4K...", chat_id, status_msg.message_id
+                )
+                result_url = run_clarity_pro_upscale(relit_url, scale)
+
+            img_response = requests.get(result_url, timeout=120)
+            img_response.raise_for_status()
+
+            bot.send_document(
+                chat_id,
+                (f"enhanced_4k_{int(time.time())}.png", img_response.content),
+                caption="✅ تمت المعالجة بنجاح.",
+                reply_to_message_id=message.message_id,
             )
-            relit_url = run_cinematic_relight(tg_file_url, lighting_prompt)
+            bot.delete_message(chat_id, status_msg.message_id)
 
-            bot.edit_message_text(
-                f"🔍 المرحلة 2: رفع الدقة إلى 4K...", chat_id, status_msg.message_id
-            )
-            result_url = run_clarity_pro_upscale(relit_url, scale)
-
-        img_response = requests.get(result_url, timeout=120)
-        img_response.raise_for_status()
-
-        bot.send_document(
-            chat_id,
-            (f"enhanced_4k_{int(time.time())}.png", img_response.content),
-            caption="✅ تمت المعالجة بنجاح.",
-            reply_to_message_id=message.message_id,
-        )
-        bot.delete_message(chat_id, status_msg.message_id)
-
-    except Exception as e:
-        logging.error(f"Processing error: {e}")
-        bot.edit_message_text("❌ حدث خطأ.", chat_id, status_msg.message_id)
+        except Exception as e:
+            logging.error(f"Processing error: {e}")
+            bot.edit_message_text("❌ حدث خطأ.", chat_id, status_msg.message_id)
 
 
 if __name__ == "__main__":
     start_health_server()
     while True:
-        if not TELEGRAM_BOT_TOKEN or not REPLICATE_API_TOKEN:
-            logging.error("بانتظار ضبط TELEGRAM_BOT_TOKEN و REPLICATE_API_TOKEN...")
+        if bot is None or not REPLICATE_API_TOKEN:
+            logging.error(
+                "بانتظار ضبط TELEGRAM_BOT_TOKEN (بصيغة صحيحة تحتوي على :) و REPLICATE_API_TOKEN..."
+            )
             time.sleep(15)
             continue
         try:
