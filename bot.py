@@ -7,7 +7,16 @@ from telebot import types
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "9246074639:AAFRmUu76izejT8Umyxhx4aBMGDiJvXo7Kk")
 REPLICATE_API_TOKEN = os.getenv("REPLICATE_API_TOKEN", "R8_I078Z9vxrg0tBXWYzBhKdGiWGbzaA0Q0uohZg")
-VIDEO_MODEL = os.getenv("VIDEO_MODEL", "صاحب_الحساب/اسم_النموذج:رقم_الإصدار")
+
+CUSTOM_MODEL = "برنجي/Brnji:0.0.1"
+
+MODELS_MAP = {
+    "luma": os.getenv("MODEL_LUMA", CUSTOM_MODEL),
+    "minimax": os.getenv("MODEL_MINIMAX", CUSTOM_MODEL),
+    "kling": os.getenv("MODEL_KLING", CUSTOM_MODEL),
+    "wan": os.getenv("MODEL_WAN", CUSTOM_MODEL),
+    "image-to-video": os.getenv("MODEL_I2V", CUSTOM_MODEL),
+}
 
 os.environ["REPLICATE_API_TOKEN"] = REPLICATE_API_TOKEN
 
@@ -18,6 +27,7 @@ user_settings = {}
 def get_user_config(user_id):
     if user_id not in user_settings:
         user_settings[user_id] = {
+            "model_key": "luma",
             "type": "cinematic",
             "duration": 5,
         }
@@ -29,14 +39,59 @@ def handle_start(message):
     cfg = get_user_config(message.from_user.id)
     text = (
         "أهلاً بك في بوت تحويل الصور إلى فيديو بالذكاء الاصطناعي!\n\n"
+        f"• النموذج الحالي: <b>{cfg['model_key']}</b> ({MODELS_MAP.get(cfg['model_key'])})\n"
         f"• النمط الحالي: <b>{cfg['type']}</b>\n"
         f"• المدة الحالية: <b>{cfg['duration']} ثوانٍ</b>\n\n"
         "الأوامر المتاحة:\n"
+        "/model — اختيار النموذج (luma, minimax, kling, wan, image-to-video)\n"
         "/type — تغيير نمط الفيديو (مثال: <code>/type حركة سينمائية بطيئة</code>)\n"
         "/duration — تغيير مدة الفيديو (مثال: <code>/duration 5</code>)\n\n"
         "أرسل صورة الآن لتحويلها إلى فيديو."
     )
     bot.reply_to(message, text)
+
+
+@bot.message_handler(commands=["model"])
+def handle_model(message):
+    cfg = get_user_config(message.from_user.id)
+    parts = (message.text or "").split(maxsplit=1)
+
+    if len(parts) > 1 and parts[1].strip().lower() in MODELS_MAP:
+        chosen = parts[1].strip().lower()
+        cfg["model_key"] = chosen
+        bot.reply_to(
+            message,
+            f"تم اختيار النموذج: <b>{chosen}</b>",
+            reply_markup=types.ReplyKeyboardRemove(),
+        )
+        return
+
+    markup = types.ReplyKeyboardMarkup(one_time_keyboard=True, resize_keyboard=True)
+    markup.add("luma", "minimax", "kling", "wan", "image-to-video")
+    msg = bot.reply_to(
+        message,
+        "اختر النموذج المطلوب من الأزرار أو اكتب اسمه:",
+        reply_markup=markup,
+    )
+    bot.register_next_step_handler(msg, save_model)
+
+
+def save_model(message):
+    cfg = get_user_config(message.from_user.id)
+    chosen = (message.text or "").strip().lower()
+    if chosen in MODELS_MAP:
+        cfg["model_key"] = chosen
+        bot.reply_to(
+            message,
+            f"تم اختيار النموذج: <b>{chosen}</b>",
+            reply_markup=types.ReplyKeyboardRemove(),
+        )
+    else:
+        bot.reply_to(
+            message,
+            "نموذج غير معروف. استخدم /model واختر من القائمة.",
+            reply_markup=types.ReplyKeyboardRemove(),
+        )
 
 
 @bot.message_handler(commands=["type"])
@@ -129,9 +184,11 @@ def save_duration(message):
 @bot.message_handler(content_types=["photo"])
 def handle_photo(message):
     cfg = get_user_config(message.from_user.id)
+    model_id = MODELS_MAP.get(cfg["model_key"])
+
     status_msg = bot.reply_to(
         message,
-        f"جاري تجهيز الصورة وتحويلها إلى فيديو ({cfg['type']} / {cfg['duration']}s)...",
+        f"جاري تجهيز الصورة وتحويلها إلى فيديو ({cfg['model_key']} | {cfg['type']} | {cfg['duration']}s)...",
     )
 
     try:
@@ -139,7 +196,7 @@ def handle_photo(message):
         file_url = f"https://api.telegram.org/file/bot{TELEGRAM_TOKEN}/{file_info.file_path}"
 
         output = replicate.run(
-            VIDEO_MODEL,
+            model_id,
             input={
                 "image": file_url,
                 "prompt": f"{cfg['type']} motion video from this image",
@@ -154,7 +211,7 @@ def handle_photo(message):
         bot.send_video(
             message.chat.id,
             video_bytes,
-            caption=f"النمط: {cfg['type']} | المدة: {cfg['duration']}s",
+            caption=f"النموذج: {cfg['model_key']} | النمط: {cfg['type']} | المدة: {cfg['duration']}s",
         )
     except Exception as e:
         bot.edit_message_text(
