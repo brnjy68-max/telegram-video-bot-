@@ -32,8 +32,8 @@ def handle_start(message):
         f"• النمط الحالي: <b>{cfg['type']}</b>\n"
         f"• المدة الحالية: <b>{cfg['duration']} ثوانٍ</b>\n\n"
         "الأوامر المتاحة:\n"
-        "/type — تغيير نمط الفيديو\n"
-        "/duration — تغيير مدة الفيديو\n\n"
+        "/type — تغيير نمط الفيديو (مثال: <code>/type حركة سينمائية بطيئة</code>)\n"
+        "/duration — تغيير مدة الفيديو (مثال: <code>/duration 5</code>)\n\n"
         "أرسل صورة الآن لتحويلها إلى فيديو."
     )
     bot.reply_to(message, text)
@@ -41,16 +41,33 @@ def handle_start(message):
 
 @bot.message_handler(commands=["type"])
 def handle_type(message):
+    cfg = get_user_config(message.from_user.id)
+    parts = (message.text or "").split(maxsplit=1)
+
+    if len(parts) > 1 and parts[1].strip():
+        chosen = parts[1].strip()
+        cfg["type"] = chosen
+        bot.reply_to(
+            message,
+            f"تم تحديث نمط الفيديو إلى: <b>{chosen}</b>",
+            reply_markup=types.ReplyKeyboardRemove(),
+        )
+        return
+
     markup = types.ReplyKeyboardMarkup(one_time_keyboard=True, resize_keyboard=True)
     markup.add("cinematic", "anime", "realistic", "3d")
-    msg = bot.reply_to(message, "اختر نمط الفيديو المطلوب:", reply_markup=markup)
+    msg = bot.reply_to(
+        message,
+        "اكتب وصف النمط المطلوب الآن، أو اختر من الأزرار:",
+        reply_markup=markup,
+    )
     bot.register_next_step_handler(msg, save_type)
 
 
 def save_type(message):
     cfg = get_user_config(message.from_user.id)
-    chosen = (message.text or "").strip().lower()
-    if chosen in ["cinematic", "anime", "realistic", "3d"]:
+    chosen = (message.text or "").strip()
+    if chosen and not chosen.startswith("/"):
         cfg["type"] = chosen
         bot.reply_to(
             message,
@@ -60,23 +77,41 @@ def save_type(message):
     else:
         bot.reply_to(
             message,
-            "خيار غير صالح. أعد إرسال /type للمحاولة مرة أخرى.",
+            "لم يتم إدخال نمط صالح. أعد إرسال /type للمحاولة مرة أخرى.",
             reply_markup=types.ReplyKeyboardRemove(),
         )
 
 
 @bot.message_handler(commands=["duration"])
 def handle_duration(message):
+    cfg = get_user_config(message.from_user.id)
+    parts = (message.text or "").split(maxsplit=1)
+
+    if len(parts) > 1 and parts[1].strip().isdigit():
+        sec = int(parts[1].strip())
+        if 1 <= sec <= 30:
+            cfg["duration"] = sec
+            bot.reply_to(
+                message,
+                f"تم تحديث مدة الفيديو إلى: <b>{sec} ثوانٍ</b>",
+                reply_markup=types.ReplyKeyboardRemove(),
+            )
+            return
+
     markup = types.ReplyKeyboardMarkup(one_time_keyboard=True, resize_keyboard=True)
     markup.add("3", "5", "8", "10")
-    msg = bot.reply_to(message, "اختر مدة الفيديو بالثواني:", reply_markup=markup)
+    msg = bot.reply_to(
+        message,
+        "اكتب مدة الفيديو بالثواني (من 1 إلى 30)، أو اختر من الأزرار:",
+        reply_markup=markup,
+    )
     bot.register_next_step_handler(msg, save_duration)
 
 
 def save_duration(message):
     cfg = get_user_config(message.from_user.id)
     raw = (message.text or "").strip()
-    if raw.isdigit() and int(raw) in [3, 5, 8, 10]:
+    if raw.isdigit() and 1 <= int(raw) <= 30:
         cfg["duration"] = int(raw)
         bot.reply_to(
             message,
@@ -86,7 +121,7 @@ def save_duration(message):
     else:
         bot.reply_to(
             message,
-            "مدة غير صالحة. أعد إرسال /duration للمحاولة مرة أخرى.",
+            "مدة غير صالحة. أرسل رقماً بين 1 و30 عبر /duration.",
             reply_markup=types.ReplyKeyboardRemove(),
         )
 
